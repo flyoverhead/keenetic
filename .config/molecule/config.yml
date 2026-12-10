@@ -1,0 +1,31 @@
+---
+
+ansible:
+  executor:
+    args:
+      ansible_playbook:
+        - --inventory=${MOLECULE_PROJECT_DIRECTORY}/molecule/inventory/
+        - --limit=${MOLECULE_SCENARIO_NAME}
+  env:
+    ANSIBLE_FORCE_COLOR: 'true'
+    ANSIBLE_HOST_KEY_CHECKING: 'false'
+  cfg:
+    defaults:
+      callbacks_enabled: profile_tasks
+      roles_path: ${MOLECULE_PROJECT_DIRECTORY}/..
+    ssh_connection:
+      pipelining: true
+  playbooks:
+    create: ../utils/playbooks/create.yml
+    destroy: ../utils/playbooks/destroy.yml
+    converge: converge.yml
+    verify: verify.yml
+
+scenario:
+  test_sequence:
+    - destroy
+    - create
+    - converge
+    - idempotence
+    - verify
+    - destroy

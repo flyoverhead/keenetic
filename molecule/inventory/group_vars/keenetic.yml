@@ -1,0 +1,23 @@
+---
+
+molecule_network:
+  name: molecule-keenetic
+  subnet: 172.30.98.0/24
+  ip_range: 172.30.98.0/25
+
+molecule_ssh_key: molecule_keenetic
+
+ansible_user: root
+ansible_python_interpreter: /opt/bin/python3
+ansible_ssh_private_key_file: ~/.ssh/{{ molecule_ssh_key }}
+ansible_ssh_common_args: -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null
+
+# Not 22, so `connect` finds the factory dropbear on 22, logs in with the
+# factory password, and moves dropbear here.
+ansible_port: 2222
+
+keenetic_user:
+  name: root
+  password: molecule-root-pw
+  authorized_ssh_keys:
+    - '{{ molecule_ssh_key }}'

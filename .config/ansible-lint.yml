@@ -10,3 +10,8 @@ profile: production
 # convention is lowercase by design; nothing else is skipped.
 skip_list:
   - name[casing]
+
+# The molecule scenarios apply this role by name; molecule resolves it through
+# roles_path, which ansible-lint does not read.
+mock_roles:
+  - keenetic

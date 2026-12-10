@@ -1,0 +1,111 @@
+---
+
+- name: verify
+  hosts: keenetic
+  gather_facts: false
+  vars_files:
+    - vars/main.yml
+
+  tasks:
+
+    # Namespaced: vars_files would outrank the inventory.
+    - name: verify | load the role defaults
+      ansible.builtin.include_vars:
+        file: ../../defaults/main.yml
+        name: verify_defaults
+
+    - name: verify | read the LAN address
+      ansible.builtin.command:
+        cmd: /opt/sbin/ip -4 -o addr show dev {{ verify_defaults.keenetic_pxe.lan_iface }}
+      register: verify_lan
+      changed_when: false
+
+    - name: verify | set the expected next-server
+      ansible.builtin.set_fact:
+        verify_next_server: "{{ verify_lan.stdout.split()[3].split('/')[0] }}"
+
+    - name: verify | read the daemon states
+      ansible.builtin.command:
+        cmd: /opt/etc/init.d/{{ item }} status
+      register: verify_pxe_status
+      changed_when: false
+      loop:
+        - S59tftpd
+        - S82pxehttpd
+
+    - name: verify | tftpd and httpd are running
+      ansible.builtin.assert:
+        that:
+          - item.stdout is match('(tftpd|httpd) running \(pid [0-9]+\)$')
+      loop: '{{ verify_pxe_status.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+
+    - name: verify | stat the staged files
+      ansible.builtin.stat:
+        path: '{{ item }}'
+      register: verify_pxe_files
+      loop: >-
+        {{ verify_defaults.keenetic_pxe_loaders | map(attribute='name')
+        | map('regex_replace', '^', verify_defaults.keenetic_pxe.tftp_root ~ '/') | list
+        + keenetic_pxe_images | map(attribute='name')
+        | map('regex_replace', '^', verify_defaults.keenetic_pxe.http_root ~ '/') | list }}
+
+    - name: verify | the loaders and images are staged
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.size > 0
+      loop: '{{ verify_pxe_files.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+
+    - name: verify | read the boot menu
+      ansible.builtin.slurp:
+        src: '{{ verify_defaults.keenetic_pxe.tftp_root }}/autoexec.ipxe'
+      register: verify_pxe_menu
+
+    - name: verify | the menu has the entry
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('item --key m molecule Molecule test entry') in verify_menu
+          - >-
+            ('kernel ${base}/molecule/linux quiet') in verify_menu
+          - >-
+            ('set base http://' ~ verify_next_server ~ ':' ~ verify_defaults.keenetic_pxe.http_port) in verify_menu
+      vars:
+        verify_menu: '{{ verify_pxe_menu.content | b64decode }}'
+
+    - name: verify | fetch an image over http
+      ansible.builtin.uri:
+        url: http://{{ verify_next_server }}:{{ verify_defaults.keenetic_pxe.http_port }}/molecule/linux
+        method: HEAD
+
+    - name: verify | read the router running configuration
+      ansible.builtin.command:
+        cmd: ndmc -c "show running-config"
+      register: verify_running_config
+      changed_when: false
+
+    - name: verify | the dhcp pool advertises the boot server
+      ansible.builtin.assert:
+        that:
+          - ('next-server ' ~ verify_next_server) in verify_pool
+          - ('bootfile ' ~ verify_defaults.keenetic_pxe.bootfile) in verify_pool
+          - ('option 66 ascii ' ~ verify_next_server) in verify_pool
+          - ('option 67 ascii ' ~ verify_defaults.keenetic_pxe.bootfile) in verify_pool
+      vars:
+        verify_pool: >-
+          {{ verify_running_config.stdout | regex_search('(?ms)^ip dhcp pool _WEBADMIN$.*?^!$') }}
+
+    - name: verify | read the save counter
+      ansible.builtin.command:
+        cmd: cat /tmp/ndm/saves
+      register: verify_saves
+      changed_when: false
+
+    - name: verify | the configuration was saved
+      ansible.builtin.assert:
+        that:
+          - verify_saves.stdout | int >= 1

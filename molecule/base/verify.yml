@@ -1,0 +1,110 @@
+---
+
+- name: verify
+  hosts: keenetic
+  gather_facts: false
+  vars_files:
+    - vars/main.yml
+
+  tasks:
+
+    # Namespaced: vars_files would outrank the inventory's keenetic_user.
+    - name: verify | load the role defaults
+      ansible.builtin.include_vars:
+        file: ../../defaults/main.yml
+        name: verify_defaults
+
+    - name: verify | dropbear listens on the custom port
+      delegate_to: localhost
+      ansible.builtin.wait_for:
+        host: '{{ ansible_host }}'
+        port: '{{ ansible_port }}'
+        search_regex: SSH-
+        timeout: 10
+
+    - name: verify | the factory port is closed
+      delegate_to: localhost
+      ansible.builtin.wait_for:
+        host: '{{ ansible_host }}'
+        port: 22
+        state: stopped
+        timeout: 10
+
+    - name: verify | read authorized_keys
+      ansible.builtin.slurp:
+        src: /opt/etc/dropbear/authorized_keys
+      register: verify_authorized_keys
+
+    - name: verify | authorized_keys holds the controller key
+      ansible.builtin.assert:
+        that:
+          - lookup('file', lookup('env', 'HOME') ~ '/.ssh/' ~ molecule_ssh_key ~ '.pub') in (verify_authorized_keys.content | b64decode)
+
+    - name: verify | root logs in with the configured password
+      delegate_to: localhost
+      ansible.builtin.command:
+        argv:
+          - sshpass
+          - -e
+          - ssh
+          - -o
+          - PubkeyAuthentication=no
+          - -o
+          - StrictHostKeyChecking=no
+          - -o
+          - UserKnownHostsFile=/dev/null
+          - -p
+          - '{{ ansible_port }}'
+          - root@{{ ansible_host }}
+          - 'true'
+      environment:
+        SSHPASS: '{{ keenetic_user.password }}'
+      changed_when: false
+      no_log: true
+
+    - name: verify | list installed packages
+      ansible.builtin.command:
+        cmd: /opt/bin/opkg list-installed
+      register: verify_packages
+      changed_when: false
+
+    - name: verify | every package is installed
+      ansible.builtin.assert:
+        that:
+          - verify_installed is superset(verify_expected)
+        fail_msg: 'missing: {{ verify_expected | difference(verify_installed) }}'
+      vars:
+        verify_expected: "{{ verify_defaults.keenetic_packages + (keenetic_repos | map(attribute='packages') | flatten) }}"
+        verify_installed: "{{ verify_packages.stdout_lines | map('split', ' - ') | map('first') | list }}"
+
+    - name: verify | read the repo file
+      ansible.builtin.slurp:
+        src: '{{ verify_defaults.keenetic_repo_path }}/{{ item.name }}.conf'
+      register: verify_repo_files
+      loop: '{{ keenetic_repos }}'
+      loop_control:
+        label: '{{ item.name }}'
+
+    - name: verify | the repo file holds the source line
+      ansible.builtin.assert:
+        that:
+          - (item.content | b64decode) == item.item.src
+      loop: '{{ verify_repo_files.results }}'
+      loop_control:
+        label: '{{ item.item.name }}'
+
+    - name: verify | read root's crontab
+      ansible.builtin.command:
+        cmd: /opt/bin/crontab -l
+      register: verify_crontab
+      changed_when: false
+
+    - name: verify | the cron job is installed
+      ansible.builtin.assert:
+        that:
+          - >-
+            ('#Ansible: ' ~ item.name) in verify_crontab.stdout_lines
+          - (item.minute ~ ' ' ~ item.hour ~ ' * * * ' ~ item.job) in verify_crontab.stdout_lines
+      loop: '{{ keenetic_cron_jobs }}'
+      loop_control:
+        label: '{{ item.name }}'

@@ -7,12 +7,15 @@ name: ci
     branches:
       - main
   pull_request:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -38,6 +41,7 @@ jobs:
           if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
           pip install ansible-lint==26.9.0 yamllint==1.38.0
           if [ -f requirements.yml ]; then ansible-galaxy collection install -r requirements.yml; fi
+          ansible-galaxy collection install -r molecule/requirements.yml
 
       - name: yamllint
         run: yamllint .
@@ -52,3 +56,66 @@ jobs:
       - name: Unit tests
         if: hashFiles('tests/unit/**') != ''
         run: python -m pytest -q tests/unit
+
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scenarios: ${{ steps.select.outputs.scenarios }}
+    steps:
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select molecule scenarios
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          scenarios=$(.github/scripts/molecule-scenarios.sh "$EVENT" "$BASE")
+          echo "scenarios=$scenarios" >> "$GITHUB_OUTPUT"
+          echo "Scenarios: $scenarios"
+
+  molecule:
+    needs:
+      - lint
+      - changes
+    if: needs.changes.outputs.scenarios != '[]'
+    name: molecule (${{ matrix.scenario }})
+    # arm64, so the simulated router's Entware feed is aarch64 as on the real routers
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.changes.outputs.scenarios) }}
+    steps:
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: '3.13'
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends sshpass unzip
+          python -m pip install --upgrade pip
+          pip install -r molecule/requirements.txt
+          ansible-galaxy collection install -r molecule/requirements.yml
+
+      # The firmware's netfilter modules: the router's iptables TPROXY rules need them in the kernel.
+      - name: Load the netfilter modules
+        run: sudo modprobe -a xt_TPROXY xt_socket xt_comment
+
+      - name: molecule test
+        env:
+          SCENARIO: ${{ matrix.scenario }}
+          PY_COLORS: '1'
+        run: molecule test -s "$SCENARIO"

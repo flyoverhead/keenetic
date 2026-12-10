@@ -1,0 +1,46 @@
+#!/bin/sh
+# Stand-in for KeeneticOS ndmc: the commands the role sends, against a running
+# config kept in a file. Anything else fails, so an unexpected call shows up.
+set -eu
+
+state=/tmp/ndm
+config=$state/running-config
+
+[ "${1:-}" = -c ] || { echo "usage: ndmc -c <command>" >&2; exit 1; }
+cmd=$2
+
+mkdir -p "$state"
+[ -f "$config" ] || printf 'system\n!\nip dhcp pool _WEBADMIN\n    range 192.0.2.10 192.0.2.200\n!\n' > "$config"
+
+case "$cmd" in
+  'show running-config')
+    cat "$config"
+    ;;
+  'system configuration save')
+    echo $(( $(cat "$state/saves" 2>/dev/null || echo 0) + 1 )) > "$state/saves"
+    ;;
+  'ip dhcp pool '*)
+    set -f
+    # shellcheck disable=SC2086
+    set -- $cmd
+    set +f
+    pool=$4
+    shift 4
+    [ $# -ge 2 ] || { echo "ndmc: incomplete command" >&2; exit 1; }
+    grep -qx "ip dhcp pool $pool" "$config" || { echo "ndmc: no such pool: $pool" >&2; exit 1; }
+    value=$(eval "printf '%s' \"\${$#}\"")
+    args=$*
+    verb=${args% "$value"}
+    awk -v pool="ip dhcp pool $pool" -v verb="$verb" -v line="    $verb $value" '
+      $0 == pool { inpool = 1; print; next }
+      inpool && index($0, "    " verb " ") == 1 { if (!done) print line; done = 1; next }
+      inpool && $0 == "!" { if (!done) print line; done = 1; inpool = 0 }
+      { print }
+    ' "$config" > "$config.new"
+    mv "$config.new" "$config"
+    ;;
+  *)
+    echo "ndmc: unsupported command: $cmd" >&2
+    exit 1
+    ;;
+esac

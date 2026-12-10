@@ -1,0 +1,18 @@
+---
+
+keenetic_pxe_enabled: true
+
+# Small stand-ins: the test serves them, it never boots them.
+keenetic_pxe_images:
+  - name: molecule/linux
+    url: https://boot.ipxe.org/x86_64-pcbios/ipxe.lkrn
+  - name: molecule/initrd
+    url: https://boot.ipxe.org/x86_64-pcbios/undionly.kpxe
+
+keenetic_pxe_menu:
+  - id: molecule
+    label: Molecule test entry
+    key: m
+    kernel: molecule/linux
+    initrd: molecule/initrd
+    args: quiet

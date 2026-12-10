@@ -1,0 +1,17 @@
+---
+
+# The network is left in place: a local controller container is attached to it.
+- name: destroy
+  hosts: keenetic
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: '{{ ansible_playbook_python }}'
+
+  tasks:
+
+    - name: destroy | container
+      community.docker.docker_container:
+        name: molecule-keenetic-{{ inventory_hostname }}
+        state: absent
+        force_kill: true

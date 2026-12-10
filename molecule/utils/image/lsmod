@@ -1,0 +1,9 @@
+#!/bin/sh
+# Lists the kernel modules from /proc/modules plus the firmware netfilter modules
+# the insmod shim has "loaded", in lsmod's column layout.
+echo 'Module                  Size  Used by'
+awk '{ printf "%-20s %8s  %s\n", $1, $2, $3 }' /proc/modules 2>/dev/null
+for m in /run/kmod-shim/*; do
+  [ -e "$m" ] && printf '%-20s %8s  %s\n' "$(basename "$m")" 0 0
+done
+exit 0
