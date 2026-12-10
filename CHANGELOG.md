@@ -2,7 +2,7 @@
 
 All notable changes to `keenetic`.
 
-## 2026-12-10
+## 1.1.3 - 2026-12-10
 
 ### Added
 
