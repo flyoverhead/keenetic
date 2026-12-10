@@ -1,0 +1,5 @@
+---
+
+keenetic_xray_enabled: true
+keenetic_xray_server_name: molecule
+keenetic_xray_config_src: '{{ playbook_dir }}/files/client.json'

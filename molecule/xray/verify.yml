@@ -1,0 +1,123 @@
+---
+
+- name: verify
+  hosts: keenetic
+  gather_facts: false
+  vars_files:
+    - vars/main.yml
+
+  tasks:
+
+    # Namespaced: vars_files would outrank the inventory.
+    - name: verify | load the role defaults
+      ansible.builtin.include_vars:
+        file: ../../defaults/main.yml
+        name: verify_defaults
+
+    - name: verify | read the xray version
+      ansible.builtin.command:
+        cmd: '{{ verify_defaults.keenetic_xray.bin }} version'
+      register: verify_xray_version
+      changed_when: false
+
+    - name: verify | xray is the pinned version
+      ansible.builtin.assert:
+        that:
+          - ('Xray ' ~ verify_defaults.keenetic_xray_version ~ ' ') in verify_xray_version.stdout
+
+    - name: verify | read the installed config
+      ansible.builtin.slurp:
+        src: '{{ verify_defaults.keenetic_xray.conf_dir }}/config.json'
+      register: verify_xray_config
+
+    - name: verify | the config is the client profile
+      ansible.builtin.assert:
+        that:
+          - (verify_xray_config.content | b64decode | from_json) == (lookup('file', keenetic_xray_config_src) | from_json)
+
+    - name: verify | stat the geofiles, hook and init script
+      ansible.builtin.stat:
+        path: '{{ item }}'
+      register: verify_xray_files
+      loop:
+        - '{{ verify_defaults.keenetic_xray.asset_dir }}/geoip.dat'
+        - '{{ verify_defaults.keenetic_xray.asset_dir }}/geosite.dat'
+        - /opt/etc/ndm/netfilter.d/proxy.sh
+        - /opt/etc/init.d/S24xray
+
+    - name: verify | the geofiles exist, the hook and init script are executable
+      ansible.builtin.assert:
+        that:
+          - item.stat.exists
+          - item.stat.size > 0
+          - item.item.endswith('.dat') or item.stat.executable
+      loop: '{{ verify_xray_files.results }}'
+      loop_control:
+        label: '{{ item.item }}'
+
+    - name: verify | stat the disabled flag
+      ansible.builtin.stat:
+        path: '{{ verify_defaults.keenetic_xray.conf_dir }}/disabled'
+      register: verify_xray_disabled
+
+    - name: verify | the disabled flag is absent
+      ansible.builtin.assert:
+        that:
+          - not verify_xray_disabled.stat.exists
+
+    - name: verify | read the service status
+      ansible.builtin.command:
+        cmd: /opt/etc/init.d/S24xray status
+      register: verify_xray_status
+      changed_when: false
+
+    - name: verify | xray is running
+      ansible.builtin.assert:
+        that:
+          - verify_xray_status.stdout_lines[0] is match('xray running \(pid [0-9]+\)$')
+
+    - name: verify | read the TPROXY chain
+      ansible.builtin.command:
+        cmd: /opt/sbin/iptables -t mangle -S XRAY_PRE
+      register: verify_xray_chain
+      changed_when: false
+
+    - name: verify | the chain sends traffic to xray
+      ansible.builtin.assert:
+        that:
+          - verify_xray_chain.stdout is search('-j TPROXY --on-port ' ~ verify_defaults.keenetic_xray.tproxy_port ~ ' ')
+
+    - name: verify | read the policy rules
+      ansible.builtin.command:
+        cmd: /opt/sbin/ip rule show
+      register: verify_xray_rules
+      changed_when: false
+
+    - name: verify | marked traffic uses the xray table
+      ansible.builtin.assert:
+        that:
+          - verify_xray_rules.stdout is search('fwmark ' ~ verify_mark ~ ' lookup ' ~ verify_defaults.keenetic_xray.table)
+      vars:
+        verify_mark: "{{ '0x%x' | format(verify_defaults.keenetic_xray.mark | int) }}"
+
+    - name: verify | read the PREROUTING chain
+      ansible.builtin.command:
+        cmd: /opt/sbin/iptables -t mangle -S PREROUTING
+      register: verify_xray_prerouting
+      changed_when: false
+
+    - name: verify | LAN traffic enters the TPROXY chain
+      ansible.builtin.assert:
+        that:
+          - ('-A PREROUTING -i ' ~ verify_defaults.keenetic_xray.lan_iface ~ ' -j XRAY_PRE') in verify_xray_prerouting.stdout_lines
+
+    - name: verify | read the xray routing table
+      ansible.builtin.command:
+        cmd: /opt/sbin/ip route show table {{ verify_defaults.keenetic_xray.table }}
+      register: verify_xray_routes
+      changed_when: false
+
+    - name: verify | marked traffic is delivered locally
+      ansible.builtin.assert:
+        that:
+          - verify_xray_routes.stdout is search('^local default dev lo', multiline=True)

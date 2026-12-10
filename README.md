@@ -9,7 +9,9 @@ and optional xray/TProxy and network-boot (PXE) deployments.
 
 ## 🚀 Quick Start
 
-Targets Entware on KeeneticOS. `ansible_python_interpreter` must point at
+Targets Entware on KeeneticOS, aarch64 routers. CI tests every change against
+Entware `aarch64-k3.10` on a simulated router (see [Testing](#-testing)).
+`ansible_python_interpreter` must point at
 `/opt/bin/python3`, and the role bootstraps that interpreter over `raw` on first
 contact if it is missing.
 
@@ -268,6 +270,46 @@ router is a genuine way to verify the `xt_TPROXY` and port-443 preconditions
 without touching anything.
 
 </details>
+
+## 🧪 Testing
+
+Molecule scenarios under [`molecule/`](molecule/) run in GitHub Actions on the
+free `ubuntu-24.04-arm` runner. Each one starts a simulated router and runs
+converge, an idempotence pass (any `changed` fails) and verify, over SSH, as
+against a real router:
+
+| Scenario | Covers |
+| :--- | :--- |
+| `base` | First contact: the factory password, the python3 bootstrap, the root password, dropbear's move to the custom port, `authorized_keys`; the default packages, an extra repo and a cron job |
+| `xray` | The preflight, the pinned binary, the client profile, geofiles, the netfilter hook and init script, a running xray, the `XRAY_PRE` TPROXY chain and the fwmark rule |
+| `pxe` | tftpd and the HTTP server running, the loaders, menu and images staged, an image served over HTTP, the four DHCP boot fields in `_WEBADMIN` and a configuration save |
+
+The simulated router is a Debian 13 arm64 container with Entware
+(`aarch64-k3.10`) under `/opt`, Entware's dropbear on port 22 and the factory
+root password `keenetic`. KeeneticOS itself is mocked:
+
+- `ndmc` keeps a running config in a file and supports `show running-config`,
+  `ip dhcp pool <name> <verb> <value>` and `system configuration save`;
+- the RCI API answers `/rci/ip/http` on loopback port 79 with HTTPS already
+  moved to 8443;
+- the firmware's netfilter modules are placeholder `.ko` files with `lsmod` and
+  `insmod` shims. In CI the runner loads the real modules, so `lsmod` already
+  lists them and only a local run exercises the `insmod` fallback. The iptables
+  TPROXY rules and xray itself are real.
+
+Not covered: real TPROXY interception of LAN traffic (ndm never runs the
+hook), the KeeneticOS web UI, components and reboots, the preflight failure
+paths, and mips routers.
+
+On a pull request only the affected scenarios run: a change to the role or the
+harness runs all three. Push to `main`, a weekly schedule and manual dispatch
+run everything. To run a scenario locally (Docker Desktop on macOS cannot route
+to container addresses, so molecule runs from a controller container):
+
+```bash
+molecule/utils/controller/run.sh base          # or xray, pxe
+molecule/utils/controller/run.sh xray converge # any molecule command
+```
 
 ## 📄 License
 

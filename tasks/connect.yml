@@ -95,25 +95,6 @@
     - keenetic.ssh
   block:
 
-    - name: connect | check custom port {{ keenetic_ssh_port }}
-      # check_mode: false as above -- a skipped wait_for reads as "the custom
-      # port answered" and moves ansible_port onto it regardless.
-      become: false
-      delegate_to: localhost
-      ansible.builtin.wait_for:
-        port: '{{ keenetic_ssh_port | int }}'
-        state: started
-        host: '{{ ansible_host }}'
-        connect_timeout: 5
-        timeout: 10
-      register: keenetic_custom_ssh_port
-      check_mode: false
-      failed_when:
-        - '"Timeout when waiting" not in (keenetic_custom_ssh_port.msg | default(""))'
-        - keenetic_custom_ssh_port.failed | default(false)
-      when:
-        - (keenetic_ssh_port | default(22)) != ansible_port
-
     - name: connect | add dropbear.conf
       ansible.builtin.template:
         src: dropbear.j2
@@ -136,6 +117,27 @@
 
     - name: connect | apply changes
       ansible.builtin.meta: flush_handlers
+
+    - name: connect | check custom port {{ keenetic_ssh_port }}
+      # After the restart, or a first contact always times out here, ansible_port
+      # stays 22 after dropbear has left it. check_mode: false as above -- a
+      # skipped wait_for reads as "the custom port answered" and moves ansible_port
+      # onto it regardless.
+      become: false
+      delegate_to: localhost
+      ansible.builtin.wait_for:
+        port: '{{ keenetic_ssh_port | int }}'
+        state: started
+        host: '{{ ansible_host }}'
+        connect_timeout: 5
+        timeout: 10
+      register: keenetic_custom_ssh_port
+      check_mode: false
+      failed_when:
+        - '"Timeout when waiting" not in (keenetic_custom_ssh_port.msg | default(""))'
+        - keenetic_custom_ssh_port.failed | default(false)
+      when:
+        - (keenetic_ssh_port | default(22)) != ansible_port
 
     - name: connect | set ansible_port to custom {{ keenetic_ssh_port }}  # noqa: var-naming[no-role-prefix]
       ansible.builtin.set_fact:

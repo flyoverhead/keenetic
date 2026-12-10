@@ -1,0 +1,60 @@
+---
+
+- name: create
+  hosts: keenetic
+  connection: local
+  gather_facts: false
+  vars:
+    ansible_python_interpreter: '{{ ansible_playbook_python }}'
+
+  tasks:
+
+    - name: create | ssh directory
+      ansible.builtin.file:
+        path: '{{ lookup("env", "HOME") }}/.ssh'
+        state: directory
+        mode: '0700'
+      run_once: true
+
+    - name: create | ssh key
+      ansible.builtin.command:
+        cmd: ssh-keygen -q -t ed25519 -N '' -C molecule -f {{ lookup('env', 'HOME') }}/.ssh/{{ molecule_ssh_key }}
+        creates: '{{ lookup("env", "HOME") }}/.ssh/{{ molecule_ssh_key }}'
+      run_once: true
+
+    - name: create | network
+      community.docker.docker_network:
+        name: '{{ molecule_network.name }}'
+        ipam_config:
+          - subnet: '{{ molecule_network.subnet }}'
+            iprange: '{{ molecule_network.ip_range }}'
+      run_once: true
+
+    - name: create | image
+      community.docker.docker_image_build:
+        name: molecule-keenetic
+        tag: local
+        path: '{{ playbook_dir }}/../image'
+        rebuild: always
+      run_once: true
+
+    - name: create | container
+      community.docker.docker_container:
+        name: molecule-keenetic-{{ inventory_hostname }}
+        image: molecule-keenetic:local
+        hostname: molecule-keenetic-{{ inventory_hostname }}
+        capabilities:
+          - NET_ADMIN
+          - NET_RAW
+        networks:
+          - name: '{{ molecule_network.name }}'
+            ipv4_address: '{{ ansible_host }}'
+        networks_cli_compatible: true
+        state: started
+
+    - name: create | wait for dropbear
+      ansible.builtin.wait_for:
+        host: '{{ ansible_host }}'
+        port: 22
+        search_regex: SSH-
+        timeout: 60

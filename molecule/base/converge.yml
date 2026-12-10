@@ -1,0 +1,29 @@
+---
+
+# As examples/playbook.yml: the first contact is unreachable by key, and
+# `connect` recovers with the factory password.
+- name: converge
+  hosts: keenetic
+  ignore_unreachable: true
+  gather_facts: true
+  vars_files:
+    - vars/main.yml
+
+  roles:
+    - role: keenetic
+
+# ignore_unreachable above would let a broken re-run connection pass silently:
+# this play fails unless the role left the host reachable on the custom port.
+- name: converge | reachable on the custom port
+  hosts: keenetic
+  gather_facts: false
+
+  tasks:
+
+    - name: converge | ping
+      ansible.builtin.ping:
+
+    - name: converge | the role moved ssh to the custom port
+      ansible.builtin.assert:
+        that:
+          - ansible_port | int == 2222

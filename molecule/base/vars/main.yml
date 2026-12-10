@@ -1,0 +1,13 @@
+---
+
+keenetic_repos:
+  - name: molecule
+    src: src/gz molecule http://bin.entware.net/aarch64-k3.10
+    packages:
+      - jq
+
+keenetic_cron_jobs:
+  - name: molecule
+    hour: 5
+    minute: 30
+    job: /bin/true

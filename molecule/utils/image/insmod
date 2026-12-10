@@ -1,0 +1,12 @@
+#!/bin/sh
+# Accepts the firmware netfilter module placeholders the entrypoint creates and
+# marks them loaded for the lsmod shim; the kernel provides the features itself.
+path=${1:?usage: insmod <module.ko>}
+name=$(basename "$path" .ko)
+case "$name" in
+  xt_comment|xt_TPROXY|xt_socket) ;;
+  *) echo "insmod: $name: not a mocked module" >&2; exit 1 ;;
+esac
+[ -f "$path" ] || { echo "insmod: $path: not found" >&2; exit 1; }
+mkdir -p /run/kmod-shim
+: > "/run/kmod-shim/$name"

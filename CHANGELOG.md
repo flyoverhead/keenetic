@@ -2,6 +2,29 @@
 
 All notable changes to `keenetic`.
 
+## 2026-12-10
+
+### Added
+
+- Molecule scenarios `base`, `xray` and `pxe`, run in GitHub Actions on the
+  `ubuntu-24.04-arm` runner. Each converges the role over SSH against a
+  simulated router (Entware `aarch64-k3.10` in a Debian 13 container, with
+  mocks for `ndmc`, the RCI API and the firmware netfilter modules), checks
+  idempotence and verifies the result. Pull requests run only the affected
+  scenarios; push to `main`, a weekly schedule and manual dispatch run all.
+  `molecule/utils/controller/run.sh` runs a scenario locally. The README
+  names the tested platform: Entware `aarch64-k3.10`.
+
+### Fixed
+
+- On first contact, `connect` now switches to the custom SSH port. It probed
+  `keenetic_ssh_port` before writing `dropbear.conf` and restarting dropbear, so
+  the probe always timed out and `ansible_port` stayed 22 after dropbear had left
+  it. The rest of that first run then rode on SSH's persistent connection, and
+  once that lapsed, new connections were refused. `ignore_unreachable: true`
+  turned those refusals into silently skipped tasks. The probe now runs after
+  the restart. Found by the new `base` scenario.
+
 ## 1.1.2
 
 ### Fixed
